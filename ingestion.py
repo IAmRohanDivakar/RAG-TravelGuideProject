@@ -1,5 +1,5 @@
 """
-ingestion.py - Build the local vector database for the RAG project.
+ingestion.py - Build the local vector database for the Travel Planning RAG project.
 
 This module handles the ingestion side of the pipeline:
 1. Load PDF files from `data/`
@@ -11,9 +11,12 @@ HOW TO RUN:
     python ingestion.py
 
 STUDENT-FRIENDLY IDEA:
-Think of ingestion as "preparing the library" before the assistant can answer
+Think of ingestion as "preparing the travel library" before the assistant can answer
 questions. We are not answering anything here yet. We are only turning the PDF
-documents into a searchable knowledge base.
+travel documents into a searchable knowledge base.
+
+STUDENT: Rohan Sawant
+USE CASE: Travel Planning Assistant
 """
 
 from __future__ import annotations
@@ -36,8 +39,10 @@ DATA_DIR = "data"
 CHROMA_DB_DIR = "chroma_db"
 
 # Chunking controls how much text goes into each searchable piece.
-CHUNK_SIZE = 1000
-CHUNK_OVERLAP = 200
+# Reduced CHUNK_SIZE to 800 because travel guides have shorter, 
+# self-contained paragraphs about destinations and tips.
+CHUNK_SIZE = 800
+CHUNK_OVERLAP = 150
 
 # Embedding model used to convert text into vectors.
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
@@ -61,7 +66,7 @@ def ensure_data_directory(data_dir: str) -> bool:
         return True
 
     os.makedirs(data_dir)
-    print(f"Created '{data_dir}/'. Add PDF files there, then run ingestion again.")
+    print(f"Created '{data_dir}/'. Add your travel PDF files there, then run ingestion again.")
     return False
 
 
@@ -85,7 +90,7 @@ def load_pdf_documents(pdf_paths: Iterable[str]) -> list[Document]:
 
     for pdf_path in pdf_paths:
         pdf_name = os.path.basename(pdf_path)
-        print(f"Loading PDF: {pdf_name}")
+        print(f"Loading travel document: {pdf_name}")
         loader = PyPDFLoader(pdf_path)
         documents.extend(loader.load())
 
@@ -104,11 +109,11 @@ def load_source_documents(data_dir: str = DATA_DIR) -> list[Document]:
 
     pdf_paths = get_pdf_paths(data_dir)
     if not pdf_paths:
-        print(f"No PDF files found in '{data_dir}/'. Add some files and try again.")
+        print(f"No PDF files found in '{data_dir}/'. Add travel guide PDFs and try again.")
         return []
 
     documents = load_pdf_documents(pdf_paths)
-    print(f"Loaded {len(documents)} page(s) from {len(pdf_paths)} PDF file(s).")
+    print(f"Loaded {len(documents)} page(s) from {len(pdf_paths)} travel PDF file(s).")
     return documents
 
 
@@ -118,6 +123,9 @@ def build_text_splitter() -> RecursiveCharacterTextSplitter:
 
     We use RecursiveCharacterTextSplitter because it is one of the clearest and
     most common starting points for RAG projects.
+    
+    CHANGE NOTE: CHUNK_SIZE reduced to 800 (from 1000) so that travel destination
+    descriptions and tip sections stay as focused, retrievable units.
     """
     return RecursiveCharacterTextSplitter(
         chunk_size=CHUNK_SIZE,
@@ -167,7 +175,7 @@ def create_vector_store(chunks: list[Document]) -> Chroma:
         persist_directory=CHROMA_DB_DIR,
     )
 
-    print(f"Saved vector database to '{CHROMA_DB_DIR}/'.")
+    print(f"Saved travel knowledge base to '{CHROMA_DB_DIR}/'.")
     return vector_store
 
 
@@ -178,7 +186,7 @@ def run_ingestion() -> Chroma | None:
     Returns:
         The Chroma vector store if ingestion succeeds, otherwise None.
     """
-    print_step("STEP 1: LOAD PDF DOCUMENTS")
+    print_step("STEP 1: LOAD TRAVEL PDF DOCUMENTS")
     documents = load_source_documents(DATA_DIR)
     if not documents:
         return None
@@ -190,7 +198,7 @@ def run_ingestion() -> Chroma | None:
     vector_store = create_vector_store(chunks)
 
     print()
-    print("Ingestion complete. Your documents are ready for retrieval.")
+    print("Ingestion complete. Your travel documents are ready for retrieval.")
     return vector_store
 
 

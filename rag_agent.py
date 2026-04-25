@@ -1,8 +1,8 @@
 """
-health_fitness_agent.py style flow inside rag_agent.py
+rag_agent.py - Travel Planning RAG Agent using LangGraph
 
-This module implements a health and fitness RAG agent using LangGraph in a
-teaching-friendly pattern that mirrors a common classroom example:
+This module implements a Travel Planning RAG agent using LangGraph in a
+teaching-friendly pattern:
 
     START
       |
@@ -10,17 +10,17 @@ teaching-friendly pattern that mirrors a common classroom example:
       |
     search_index
       |
-      +---> health_specialist --------+
-      |                               |
-      +---> gym_specialist -----------+---> pick_response_mode
-      |                               |            |
-      +---> fitness_specialist -------+      (conditional)
-                                               /         \
-                                          quick        detailed
-                                            |             |
-                                     quick_answer   detailed_answer
-                                            |             |
-                                           END           END
+      +---> destination_specialist --------+
+      |                                    |
+      +---> itinerary_specialist ----------+---> pick_response_mode
+      |                                    |            |
+      +---> budget_specialist -------------+      (conditional)
+                                                   /         \\
+                                              quick        detailed
+                                                |             |
+                                         quick_answer   detailed_answer
+                                                |             |
+                                               END           END
 
 WHAT THIS TEACHES:
 1. State management with Pydantic
@@ -30,9 +30,12 @@ WHAT THIS TEACHES:
 5. Conditional routing to different response styles
 
 PROJECT DOMAIN:
-- health tips
-- gym guidance
-- fitness guides
+- travel destination information
+- itinerary and trip planning
+- travel budgeting and tips
+
+STUDENT: Rohan Sawant
+USE CASE: Travel Planning Assistant
 """
 
 from __future__ import annotations
@@ -41,6 +44,9 @@ import json
 import operator
 import os
 from typing import Annotated
+
+from dotenv import load_dotenv
+load_dotenv()
 
 from pydantic import BaseModel, ConfigDict
 
@@ -57,12 +63,17 @@ from ingestion import CHROMA_DB_DIR, EMBEDDING_MODEL
 # CONFIGURATION - students can experiment here
 # ==========================================================================
 
-TOP_K = 4
+# TOP_K increased to 5 so more travel content chunks are retrieved,
+# giving richer context for destination and itinerary questions.
+TOP_K = 5
 LLM_MODEL = "gpt-4.1-mini"
-TEMPERATURE = 0
+
+# TEMPERATURE set to 0.2 to allow slightly more natural-sounding travel
+# suggestions while still staying grounded in retrieved documents.
+TEMPERATURE = 0.2
 
 
-class HealthFitnessState(BaseModel):
+class TravelPlanningState(BaseModel):
     """
     Shared state that flows through the LangGraph application.
 
@@ -79,9 +90,10 @@ class HealthFitnessState(BaseModel):
     retrieved_context: str = ""
     retrieved_sources: str = ""
 
-    health_view: str = ""
-    gym_view: str = ""
-    fitness_view: str = ""
+    # Three travel specialist views (parallel nodes)
+    destination_view: str = ""
+    itinerary_view: str = ""
+    budget_view: str = ""
 
     needs_detailed_answer: bool = False
     answer_reason: str = ""
@@ -102,7 +114,7 @@ def load_vector_store() -> Chroma:
     """Open the local Chroma vector database from disk."""
     if not os.path.exists(CHROMA_DB_DIR):
         raise FileNotFoundError(
-            f"Vector database '{CHROMA_DB_DIR}/' was not found. Run ingestion first."
+            f"Vector database '{CHROMA_DB_DIR}/' was not found. Run ingestion.py first."
         )
 
     return Chroma(
@@ -114,7 +126,7 @@ def load_vector_store() -> Chroma:
 def format_context(documents: list[Document]) -> str:
     """Combine retrieved chunks into one prompt-ready context string."""
     if not documents:
-        return "No relevant context was retrieved from the index."
+        return "No relevant context was retrieved from the travel documents."
 
     return "\n\n---\n\n".join(document.page_content for document in documents)
 
@@ -134,19 +146,19 @@ def format_sources(documents: list[Document]) -> str:
     return "\n".join(formatted_sources)
 
 
-def understand_question(state: HealthFitnessState) -> dict:
+def understand_question(state: TravelPlanningState) -> dict:
     """
-    First node: interpret the user's question before retrieval.
+    First node: interpret the user's travel question before retrieval.
 
     This gives students a clear example of a node that adds reasoning context
     before the search step.
     """
     response = llm.invoke(
-        f"You are a helpful health and fitness assistant.\n"
+        f"You are a helpful travel planning assistant.\n"
         f"The user asked: '{state.user_question}'.\n\n"
         f"In 2-3 short sentences, explain what the user seems to want.\n"
-        f"Mention whether the question is mainly about health, gym training, "
-        f"fitness habits, or a mix."
+        f"Mention whether the question is mainly about destination information, "
+        f"itinerary planning, travel safety, budgeting, packing tips, or a mix."
     )
 
     return {
@@ -155,11 +167,11 @@ def understand_question(state: HealthFitnessState) -> dict:
     }
 
 
-def search_index(state: HealthFitnessState) -> dict:
+def search_index(state: TravelPlanningState) -> dict:
     """
-    Retrieval node: search the Chroma index for relevant chunks.
+    Retrieval node: search the Chroma index for relevant travel content chunks.
 
-    This is the key node you wanted to show your students explicitly.
+    This is the key RAG retrieval step.
     """
     vector_store = load_vector_store()
     retrieved_documents = vector_store.similarity_search(state.user_question, k=TOP_K)
@@ -176,75 +188,91 @@ def search_index(state: HealthFitnessState) -> dict:
     }
 
 
-def health_specialist(state: HealthFitnessState) -> dict:
-    """Parallel node: extract health and safety guidance from the retrieved context."""
+def destination_specialist(state: TravelPlanningState) -> dict:
+    """
+    Parallel node: extract destination-specific information from retrieved context.
+
+    Covers attractions, culture, climate, landmarks, and must-see places.
+    """
     response = llm.invoke(
-        f"You are a health and wellness specialist.\n"
+        f"You are a travel destination expert.\n"
         f"User question: '{state.user_question}'\n\n"
         f"Retrieved context:\n{state.retrieved_context}\n\n"
-        f"Using only the retrieved context, summarize the most relevant health, "
-        f"wellness, or safety guidance. If the context does not contain useful "
-        f"health information, say that clearly in one short sentence."
+        f"Using only the retrieved context, summarize the most relevant information "
+        f"about the destination: key attractions, culture, climate, local customs, "
+        f"or must-see places. If the context does not contain useful destination "
+        f"information, say that clearly in one short sentence."
     )
 
     return {
-        "health_view": response.content,
-        "messages": ["[health_specialist] Done"],
+        "destination_view": response.content,
+        "messages": ["[destination_specialist] Done"],
     }
 
 
-def gym_specialist(state: HealthFitnessState) -> dict:
-    """Parallel node: extract gym and workout-specific guidance."""
+def itinerary_specialist(state: TravelPlanningState) -> dict:
+    """
+    Parallel node: extract itinerary and logistics guidance from retrieved context.
+
+    Covers day plans, travel routes, transport options, and trip structure.
+    """
     response = llm.invoke(
-        f"You are a gym training coach.\n"
+        f"You are a travel itinerary planner.\n"
         f"User question: '{state.user_question}'\n\n"
         f"Retrieved context:\n{state.retrieved_context}\n\n"
-        f"Using only the retrieved context, summarize the most relevant gym, "
-        f"exercise, or strength-training advice. If the context does not contain "
-        f"useful gym guidance, say that clearly in one short sentence."
+        f"Using only the retrieved context, summarize the most relevant itinerary "
+        f"advice: suggested day plans, travel routes, how to get around, how many "
+        f"days to spend, or logistics tips. If the context does not contain useful "
+        f"itinerary information, say that clearly in one short sentence."
     )
 
     return {
-        "gym_view": response.content,
-        "messages": ["[gym_specialist] Done"],
+        "itinerary_view": response.content,
+        "messages": ["[itinerary_specialist] Done"],
     }
 
 
-def fitness_specialist(state: HealthFitnessState) -> dict:
-    """Parallel node: extract overall fitness and habit-building guidance."""
+def budget_specialist(state: TravelPlanningState) -> dict:
+    """
+    Parallel node: extract budgeting and cost information from retrieved context.
+
+    Covers estimated costs, accommodation pricing, money-saving tips, and affordability.
+    """
     response = llm.invoke(
-        f"You are a general fitness coach.\n"
+        f"You are a travel budget advisor.\n"
         f"User question: '{state.user_question}'\n\n"
         f"Retrieved context:\n{state.retrieved_context}\n\n"
-        f"Using only the retrieved context, summarize the most relevant fitness, "
-        f"routine, consistency, or goal-oriented advice. If the context does not "
-        f"contain useful fitness guidance, say that clearly in one short sentence."
+        f"Using only the retrieved context, summarize the most relevant budget "
+        f"information: estimated costs, accommodation pricing, food expenses, "
+        f"transport costs, or money-saving travel tips. If the context does not "
+        f"contain useful budget information, say that clearly in one short sentence."
     )
 
     return {
-        "fitness_view": response.content,
-        "messages": ["[fitness_specialist] Done"],
+        "budget_view": response.content,
+        "messages": ["[budget_specialist] Done"],
     }
 
 
-def pick_response_mode(state: HealthFitnessState) -> dict:
+def pick_response_mode(state: TravelPlanningState) -> dict:
     """
     Fan-in decision node.
 
     It decides whether the final answer should be:
-    - quick: concise explanation
-    - detailed: more structured coaching-style response
+    - quick: concise travel tip or fact
+    - detailed: structured travel planning response
     """
     response = llm.invoke(
-        f"You are a response planner for a health and fitness RAG assistant.\n\n"
+        f"You are a response planner for a travel planning RAG assistant.\n\n"
         f"User question:\n{state.user_question}\n\n"
         f"Question analysis:\n{state.question_analysis}\n\n"
-        f"HEALTH VIEW:\n{state.health_view}\n\n"
-        f"GYM VIEW:\n{state.gym_view}\n\n"
-        f"FITNESS VIEW:\n{state.fitness_view}\n\n"
+        f"DESTINATION VIEW:\n{state.destination_view}\n\n"
+        f"ITINERARY VIEW:\n{state.itinerary_view}\n\n"
+        f"BUDGET VIEW:\n{state.budget_view}\n\n"
         f"Choose whether the user needs a QUICK answer or a DETAILED answer.\n"
-        f"Use DETAILED when the user asks for a plan, routine, multi-step guidance, "
-        f"comparison, or explanation. Use QUICK for straightforward questions.\n\n"
+        f"Use DETAILED when the user asks for a travel plan, multi-day itinerary, "
+        f"destination comparison, packing list, or step-by-step travel advice. "
+        f"Use QUICK for straightforward travel facts or simple tips.\n\n"
         f"Reply strictly as JSON and nothing else:\n"
         f'{{"needs_detailed_answer": true, "reason": "one sentence"}}'
     )
@@ -264,17 +292,17 @@ def pick_response_mode(state: HealthFitnessState) -> dict:
     }
 
 
-def quick_answer(state: HealthFitnessState) -> dict:
-    """Create a short answer for straightforward questions."""
+def quick_answer(state: TravelPlanningState) -> dict:
+    """Create a short answer for straightforward travel questions."""
     response = llm.invoke(
-        f"You are a helpful health and fitness assistant.\n"
-        f"Answer the user's question using only the information below.\n\n"
+        f"You are a helpful travel planning assistant.\n"
+        f"Answer the user's travel question using only the information below.\n\n"
         f"User question:\n{state.user_question}\n\n"
-        f"HEALTH VIEW:\n{state.health_view}\n\n"
-        f"GYM VIEW:\n{state.gym_view}\n\n"
-        f"FITNESS VIEW:\n{state.fitness_view}\n\n"
+        f"DESTINATION VIEW:\n{state.destination_view}\n\n"
+        f"ITINERARY VIEW:\n{state.itinerary_view}\n\n"
+        f"BUDGET VIEW:\n{state.budget_view}\n\n"
         f"SOURCES:\n{state.retrieved_sources}\n\n"
-        f"Write a concise, beginner-friendly answer in a short paragraph or a few "
+        f"Write a concise, traveller-friendly answer in a short paragraph or a few "
         f"bullets. If the context is insufficient, say so clearly. End with:\n"
         f"Sources:\n"
     )
@@ -285,20 +313,20 @@ def quick_answer(state: HealthFitnessState) -> dict:
     }
 
 
-def detailed_answer(state: HealthFitnessState) -> dict:
-    """Create a more structured coaching-style answer for deeper questions."""
+def detailed_answer(state: TravelPlanningState) -> dict:
+    """Create a more structured travel planning response for deeper questions."""
     response = llm.invoke(
-        f"You are a supportive health and fitness coach.\n"
+        f"You are a knowledgeable and supportive travel planning assistant.\n"
         f"Answer the user's question using only the information below.\n\n"
         f"User question:\n{state.user_question}\n\n"
         f"Question analysis:\n{state.question_analysis}\n\n"
-        f"HEALTH VIEW:\n{state.health_view}\n\n"
-        f"GYM VIEW:\n{state.gym_view}\n\n"
-        f"FITNESS VIEW:\n{state.fitness_view}\n\n"
+        f"DESTINATION VIEW:\n{state.destination_view}\n\n"
+        f"ITINERARY VIEW:\n{state.itinerary_view}\n\n"
+        f"BUDGET VIEW:\n{state.budget_view}\n\n"
         f"SOURCES:\n{state.retrieved_sources}\n\n"
-        f"Write a structured, student-friendly answer with these sections:\n"
+        f"Write a structured, traveller-friendly answer with these sections:\n"
         f"1. Main Answer\n"
-        f"2. Practical Takeaways\n"
+        f"2. Practical Travel Tips\n"
         f"3. Limits or Missing Information\n"
         f"4. Sources\n\n"
         f"If the context is insufficient, say that clearly instead of inventing details."
@@ -310,33 +338,33 @@ def detailed_answer(state: HealthFitnessState) -> dict:
     }
 
 
-def route_after_decision(state: HealthFitnessState) -> str:
+def route_after_decision(state: TravelPlanningState) -> str:
     """Conditional router after the planner node."""
     if state.needs_detailed_answer:
         return "detailed"
     return "quick"
 
 
-def build_health_fitness_agent():
+def build_travel_agent():
     """
-    Build and compile the LangGraph application.
+    Build and compile the LangGraph Travel Planning application.
 
     Graph structure:
         START -> understand_question -> search_index
-              -> health_specialist
-              -> gym_specialist
-              -> fitness_specialist
+              -> destination_specialist
+              -> itinerary_specialist
+              -> budget_specialist
               -> pick_response_mode
               -> quick_answer OR detailed_answer
               -> END
     """
-    graph = StateGraph(HealthFitnessState)
+    graph = StateGraph(TravelPlanningState)
 
     graph.add_node("understand_question", understand_question)
     graph.add_node("search_index", search_index)
-    graph.add_node("health_specialist", health_specialist)
-    graph.add_node("gym_specialist", gym_specialist)
-    graph.add_node("fitness_specialist", fitness_specialist)
+    graph.add_node("destination_specialist", destination_specialist)
+    graph.add_node("itinerary_specialist", itinerary_specialist)
+    graph.add_node("budget_specialist", budget_specialist)
     graph.add_node("pick_response_mode", pick_response_mode)
     graph.add_node("quick_answer", quick_answer)
     graph.add_node("detailed_answer", detailed_answer)
@@ -344,13 +372,13 @@ def build_health_fitness_agent():
     graph.add_edge(START, "understand_question")
     graph.add_edge("understand_question", "search_index")
 
-    graph.add_edge("search_index", "health_specialist")
-    graph.add_edge("search_index", "gym_specialist")
-    graph.add_edge("search_index", "fitness_specialist")
+    graph.add_edge("search_index", "destination_specialist")
+    graph.add_edge("search_index", "itinerary_specialist")
+    graph.add_edge("search_index", "budget_specialist")
 
-    graph.add_edge("health_specialist", "pick_response_mode")
-    graph.add_edge("gym_specialist", "pick_response_mode")
-    graph.add_edge("fitness_specialist", "pick_response_mode")
+    graph.add_edge("destination_specialist", "pick_response_mode")
+    graph.add_edge("itinerary_specialist", "pick_response_mode")
+    graph.add_edge("budget_specialist", "pick_response_mode")
 
     graph.add_conditional_edges(
         "pick_response_mode",
@@ -368,8 +396,8 @@ def build_health_fitness_agent():
 
 
 def query_rag(question: str) -> str:
-    """Run one user question through the health and fitness LangGraph agent."""
-    app = build_health_fitness_agent()
+    """Run one user question through the Travel Planning LangGraph agent."""
+    app = build_travel_agent()
     result = app.invoke(
         {
             "user_question": question,
@@ -383,6 +411,6 @@ if __name__ == "__main__":
     from dotenv import load_dotenv
 
     load_dotenv()
-    answer = query_rag("What do these documents say about building a beginner workout routine?")
+    answer = query_rag("What are the best places to visit and how much budget should I plan for a week-long trip?")
     print()
     print(answer)
